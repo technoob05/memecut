@@ -32,6 +32,20 @@ SOUNDS = "https://www.myinstants.com"
 PICTURES = ("https://upload.wikimedia.org/", "https://thumb.wikimedia.org/")
 FAMOUS = ("meme", "cat", "dog", "reaction", "funny", "laugh", "sad", "dance", "celebration", "shock", "confused")
 FREE = {"Pixabay Free License", "Pexels Free License", "Mixkit Free License"}
+KHOAI = {
+    "glee": ("Tin Khoai jumps for joy", "vui thắng dance celebration win happy meme reaction funny"),
+    "laugh": ("Tin Khoai laughs out loud", "cười hài laugh funny meme reaction"),
+    "shock": ("Tin Khoai is shocked", "sốc bất ngờ shock surprised wow meme reaction"),
+    "panic": ("Tin Khoai panics", "hoảng sợ panic scared sad explosion meme reaction"),
+    "confused": ("Tin Khoai is confused", "hả khó hiểu confused what huh meme reaction"),
+    "think": ("Tin Khoai thinks hard", "nghĩ think hmm confused"),
+    "smug": ("Tin Khoai the detective smirks", "thám tử detective smug cool"),
+    "side": ("Tin Khoai gives a suspicious side look", "liếc nghi suspicious side eye angry"),
+    "sleepy": ("Tin Khoai yawns with coffee", "buồn ngủ sleepy tired bored waiting"),
+    "relief": ("Tin Khoai wipes the sweat away", "thở phào relief phew"),
+    "lab": ("Tin Khoai the proud scientist", "khoa học bác sĩ science proud test"),
+    "ask": ("Tin Khoai asks the viewer", "hỏi ask question talk"),
+}
 SIZES = {"9:16": (1080, 1920), "16:9": (1920, 1080), "1:1": (1080, 1080)}
 FPS = 30
 POP = "if(lt(t,0.08),0.7+t*5.25,if(lt(t,0.17),1.12-(t-0.08)*1.334,1))"
@@ -82,9 +96,15 @@ def get(url):
             time.sleep(min(40, int(after) + 1 if after.isdigit() else wait))
 
 
+def own_clips(words):
+    asked = set(re.findall(r"\w+", words.lower()))
+    return [{"name": name, "dur": 2.5, "thumb": f"/own/{k}.webp", "url": f"/own/{k}.mp4", "key": "0x0000FF", "audio": True, "license": "Tin Khoai, made for memecut", "earn": True}
+            for k, (name, tags) in KHOAI.items() if asked & set(f"{name} {tags}".lower().split())]
+
+
 def search_clips(words):
     found = json.loads(get(f"{CLIPS}/api/search?limit=60&q={urllib.parse.quote(words)}"))["items"]
-    return [{"name": i["name"], "dur": i["duration_sec"], "thumb": i["thumb_url"], "url": i["stream_url"], "key": i.get("chroma_hex"), "audio": i["has_audio"], "license": i["license"], "earn": i["license"] in FREE} for i in found if i.get("type") == "video"]
+    return own_clips(words) + [{"name": i["name"], "dur": i["duration_sec"], "thumb": i["thumb_url"], "url": i["stream_url"], "key": i.get("chroma_hex"), "audio": i["has_audio"], "license": i["license"], "earn": i["license"] in FREE} for i in found if i.get("type") == "video"]
 
 
 def search_sounds(words):
@@ -491,7 +511,7 @@ def export(video, project, out, words=()):
 
 
 def famous(earn):
-    seen = {}
+    seen = {c["name"]: c for c in own_clips("tin")}
     for q in FAMOUS:
         for c in search_clips(q):
             if c["dur"] < 30 and (c["earn"] or not earn):
@@ -508,7 +528,8 @@ def fetch(c):
     if c.get("photo"):
         more["photo"] = True
     ending = Path(urllib.parse.urlparse(c["url"]).path).suffix
-    return import_asset(get(c["url"]), (str(c["name"]) if c.get("name") else Path(urllib.parse.urlparse(c["url"]).path).stem) + ending, c.get("key"), c["license"], c["earn"], c["url"], **more)
+    data = (HERE / "khoai" / Path(c["url"]).name).read_bytes() if c["url"].startswith("/own/") else get(c["url"])
+    return import_asset(data, (str(c["name"]) if c.get("name") else Path(urllib.parse.urlparse(c["url"]).path).stem) + ending, c.get("key"), c["license"], c["earn"], c["url"], **more)
 
 
 def funny(beats, words, length, clips, size, bare=False):
@@ -707,6 +728,10 @@ def handler(studio):
                     self.reply(search_photos(q.get("q") or "raccoon"))
                 elif u.path == "/font":
                     self.file(HERE / "fonts/Anton-Regular.ttf")
+                elif m := re.fullmatch(r"/own/(\w+)\.(mp4|webp)", u.path):
+                    if m[1] not in KHOAI:
+                        return self.reply({"error": "not here"}, code=404)
+                    self.file(HERE / "khoai" / f"{m[1]}.{m[2]}")
                 elif u.path == "/mine":
                     self.reply([json.loads(p.read_text()) for p in sorted(CACHE.glob("*.json"), key=lambda p: -p.stat().st_mtime)])
                 elif u.path.startswith("/asset/"):
@@ -745,6 +770,9 @@ def handler(studio):
                     self.reply({"words": words, "ideas": suggest(words)})
                 elif path == "/fetch":
                     link = str(d["url"])
+                    own = next((c for c in own_clips("tin") if c["url"] == link), None)
+                    if own:
+                        return self.reply(fetch(own))
                     if not link.startswith((CLIPS + "/gs/", SOUNDS + "/media/sounds/", *PICTURES)):
                         raise ValueError("memecut only downloads from its libraries")
                     key = d.get("key") if re.fullmatch(r"0x[0-9a-fA-F]{6}", str(d.get("key"))) else None

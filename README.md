@@ -16,6 +16,7 @@ Needs Python 3.9 or newer and [ffmpeg](https://ffmpeg.org) with libass. No Pytho
 
 ## What it does
 
+- Brings 12 clips of its own host, Tin Khoai the potato, free to use in paid videos.
 - Searches a library of green screen memes and a library of meme sounds, and adds your own files. The green or blue background is removed for you, also from your own clips.
 - Listens to your video with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (optional), finds lines with a feeling and offers a meme for each. One button places them all.
 - Freeze or overlay, big words, punch-in zoom, captions you can correct, background music that gets quieter under speech.

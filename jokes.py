@@ -15,6 +15,7 @@ What makes this kind of video funny:
 - A meme comes right AFTER the line that causes the feeling, never before it and never in the middle of a sentence. The video waits while it plays.
 - The words on a meme are what the character in the story thinks at that moment, 1 to 4 words, in plain spoken language. They never repeat the voice and never explain the joke.
 - The words over a photo are a key word or number of the line, or better a dry side remark that clashes with the photo. Do not simply repeat what the voice says; about every third photo gets such a remark. Leave "say" empty when the photo is the joke.
+- Tin Khoai, a photographed potato, is the host of the video. When his names are in the list, about half of the memes are his, a different one each time: he reacts to the story the way the viewer does. The other memes stand for the character in the story.
 - Prefer memes with animals or cartoons over memes with people.
 - Joy that is far too big, then cut off, is funnier than a small smile. Use "rays" for that.
 - One joke comes back near the end, shorter than the first time.

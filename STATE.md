@@ -9,3 +9,4 @@
 - AI chọn ảnh theo tên, không nhìn thấy ảnh. Bộ lọc theo thể loại trên Commons bỏ bớt ảnh người và chủ đề nhạy cảm nhưng vẫn lọt, phải xem lại bằng mắt.
 - Wikimedia giới hạn số lần hỏi mỗi phút: ảnh được hỏi gộp một lần, gặp chặn thì chờ đúng thời gian họ báo.
 - Phải sửa lời nghe nhầm trước khi bấm nút, tên riêng hay sai.
+- 27/12/2026 trưa: thêm 12 meme Tin Khoai của mình (`khoai/`, dùng được cho phim kiếm tiền), tìm theo cảm xúc, nút viết miếng hài cho Khoai làm người dẫn. Dựng lại cùng giọng đọc: 3 trên 6 meme là Khoai, nhưng ảnh nền vẫn rời rạc, vẫn thua phim làm tay. QUYẾT: không công khai, giữ làm đồ chèn meme nhanh trong skill video-production.

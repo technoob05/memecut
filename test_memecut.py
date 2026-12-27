@@ -201,5 +201,19 @@ class Door(unittest.TestCase):
         self.assertEqual(self.ask("/asset/..%2f..%2fetc"), 400)
 
 
+
+class OwnClips(unittest.TestCase):
+    def test_every_potato_has_its_files_and_may_earn(self):
+        for c in m.own_clips("tin"):
+            self.assertTrue(c["earn"])
+            for link in (c["url"], c["thumb"]):
+                self.assertGreater((m.HERE / "khoai" / Path(link).name).stat().st_size, 1000)
+        self.assertEqual(len(m.own_clips("tin")), len(m.KHOAI))
+
+    def test_search_by_feeling(self):
+        self.assertEqual(m.own_clips("SỐC")[0]["name"], "Tin Khoai is shocked")
+        self.assertEqual(m.own_clips("spaceship"), [])
+
+
 if __name__ == "__main__":
     unittest.main()
