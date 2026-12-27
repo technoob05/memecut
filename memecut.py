@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import base64
+import difflib
 import hashlib
 import html
 import http.server
@@ -9,23 +10,31 @@ import mimetypes
 import os
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
 import threading
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
 from pathlib import Path
+
+import jokes
 
 HERE = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("MEMECUT_HOME", Path.home() / "memecut"))
 CACHE = HOME / "library"
 CLIPS = "https://greenscreen.soupup.ai"
 SOUNDS = "https://www.myinstants.com"
+PICTURES = ("https://upload.wikimedia.org/", "https://thumb.wikimedia.org/")
+FAMOUS = ("meme", "cat", "dog", "reaction", "funny", "laugh", "sad", "dance", "celebration", "shock", "confused")
 FREE = {"Pixabay Free License", "Pexels Free License", "Mixkit Free License"}
 SIZES = {"9:16": (1080, 1920), "16:9": (1920, 1080), "1:1": (1080, 1080)}
 FPS = 30
+POP = "if(lt(t,0.08),0.7+t*5.25,if(lt(t,0.17),1.12-(t-0.08)*1.334,1))"
 LISTENER = "whisper-cli"
 MODEL = Path(os.environ.get("MEMECUT_WHISPER", Path.home() / ".cache/whisper-models/ggml-large-v3-turbo.bin"))
 FEELINGS = [
@@ -40,7 +49,7 @@ FEELINGS = [
 ]
 
 
-GHOSTS = r"Ghiền Mì Gõ|La La School|Để không bỏ lỡ những video hấp dẫn|Amara\.org"
+GHOSTS = r"Ghiền Mì Gõ|La La School|Amara\.org"
 
 
 def run(*cmd, **kw):
@@ -60,8 +69,17 @@ def probe(path):
 
 
 def get(url):
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 memecut"}), timeout=40) as r:
-        return r.read(80_000_000)
+    wiki = urllib.parse.urlparse(url).netloc.endswith("wikimedia.org")
+    ask = urllib.request.Request(url, headers={"User-Agent": "memecut/1.0 (local video editor)" if wiki else "Mozilla/5.0 memecut"})
+    for wait in (1, 3, 0):
+        try:
+            with urllib.request.urlopen(ask, timeout=40) as r:
+                return r.read(80_000_000)
+        except urllib.error.HTTPError as e:
+            if e.code != 429 or not wait:
+                raise
+            after = e.headers.get("Retry-After") or ""
+            time.sleep(min(40, int(after) + 1 if after.isdigit() else wait))
 
 
 def search_clips(words):
@@ -72,6 +90,68 @@ def search_clips(words):
 def search_sounds(words):
     page = get(f"{SOUNDS}/en/" + (f"search/?name={urllib.parse.quote_plus(words)}" if words else "index/us/")).decode("utf-8", "replace")
     return [{"name": html.unescape(b).strip(), "url": SOUNDS + a, "license": "unknown", "earn": False} for a, b in re.findall(r"play\('(/media/sounds/[^']+)'.*?class=\"instant-link[^>]*>([^<]*)", page, re.S)][:40]
+
+
+def wiki(host, **ask):
+    link = f"https://{host}/w/api.php?" + urllib.parse.urlencode({"action": "query", "format": "json", "redirects": 1, **ask})
+    for wait in (1.5, 3, 0):
+        d = json.loads(get(link))
+        if "error" not in d:
+            return d.get("query", {})
+        time.sleep(wait)
+    raise OSError(d["error"].get("info", "busy"))
+
+
+TOUCHY = re.compile(r"\b(people|persons?|men|man|women|woman|boys?|girls?|child(ren)?|portraits?|astronauts?|politicians?|actors?|actress(es)?|singers?|players?|models?|celebrit\w+|protest\w*|demonstrations?|politic\w*|\w*feminis\w*|trans|transgender|lgbt\w*|religio\w*|wars?|disasters?|deaths?|victims?)\b", re.I)
+
+
+def photos_from(query):
+    out = []
+    for p in sorted(query.get("pages", {}).values(), key=lambda p: p.get("index", 0)):
+        i = (p.get("imageinfo") or [{}])[0]
+        note = lambda k: html.unescape(re.sub(r"<[^>]+>", "", str(i.get("extmetadata", {}).get(k, {}).get("value", "")))).strip()
+        licence = note("LicenseShortName")
+        if i.get("mime") == "image/jpeg" and i["width"] >= 700 and re.match(r"CC0|CC BY|Public domain|PD", licence) and i.get("thumburl", "").startswith(PICTURES):
+            out.append({"name": re.sub(r"^File:|\.\w+$", "", p["title"]), "thumb": i["thumburl"], "url": i["thumburl"], "license": licence, "earn": True, "photo": True, "touchy": bool(TOUCHY.search(note("Categories") + " " + p["title"].replace("_", " "))), "file": p["title"], "by": " ".join(note("Artist").split())[:80], "page": i["descriptionurl"]})
+    return out
+
+
+SHAPE = {"prop": "imageinfo", "iiprop": "url|extmetadata|size|mime", "iiurlwidth": 1280}
+
+
+def title(words):
+    words = " ".join(re.sub(r"[|#<>\[\]{}]", " ", str(words)).split())[:80]
+    return words[:1].upper() + words[1:]
+
+
+def lead_photos(names):
+    names, out = list(dict.fromkeys(filter(None, map(title, names))))[:50], {}
+    if not names:
+        return out
+    q = wiki("en.wikipedia.org", titles="|".join(names), prop="pageimages", piprop="name", pilimit=50)
+    moved = {x["from"]: x["to"] for x in q.get("normalized", []) + q.get("redirects", [])}
+    files = {p["title"]: "File:" + p["pageimage"].replace("_", " ") for p in q.get("pages", {}).values() if p.get("pageimage")}
+    if not files:
+        return out
+    found = {p["file"]: p for p in photos_from(wiki("commons.wikimedia.org", titles="|".join(dict.fromkeys(files.values())), **SHAPE))}
+    for n in names:
+        end = n
+        for _ in range(3):
+            end = moved.get(end, end)
+        if files.get(end) in found:
+            out[n] = found[files[end]]
+    return out
+
+
+def search_photos(words):
+    out = list(lead_photos([words]).values())
+    try:
+        more = photos_from(wiki("commons.wikimedia.org", generator="search", gsrnamespace=6, gsrlimit=40, gsrsearch=f"{title(words)} filetype:bitmap", **SHAPE))
+        out += [p for p in more if p["url"] not in {x["url"] for x in out}]
+    except OSError:
+        if not out:
+            raise
+    return out
 
 
 def key_formula(key):
@@ -95,6 +175,24 @@ def screen_of(path):
     return None
 
 
+def shapes(keyed, W, H):
+    w, h = 160, max(2, round(160 * H / W))
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(keyed), "-vf", f"fps=15,alphaextract,scale={w}:{h}:flags=area,format=gray", "-f", "rawvideo", "-"], capture_output=True).stdout
+    boxes, skip = [], 0.
+    for n in range(0, len(raw) - w * h + 1, w * h):
+        rows = [raw[n + y * w:n + y * w + w] for y in range(h)]
+        ys = [y for y, row in enumerate(rows) if sum(v > 110 for v in row) > 1]
+        xs = [x for x in range(w) if sum(row[x] > 110 for row in rows) > 1]
+        full = sum(v > 110 for row in rows for v in row) > .97 * w * h
+        if not boxes and n / (w * h) < 15 and (full or not ys or not xs):
+            skip = round((n / (w * h) + 1) / 15, 3)
+            continue
+        if ys and xs:
+            x, y = int(xs[0] * W / w) // 2 * 2, int(ys[0] * H / h) // 2 * 2
+            boxes.append([min(W - x, int((xs[-1] + 1) * W / w + 1) // 2 * 2 - x), min(H - y, int((ys[-1] + 1) * H / h + 1) // 2 * 2 - y), x, y])
+    return boxes, skip
+
+
 def gain_of(path):
     said = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(path), "-vn", "-af", "volumedetect", "-f", "null", "-"], capture_output=True, text=True, errors="replace").stderr
     mean, peak = (re.search(rf"{x}_volume: (-?[\d.]+) dB", said) for x in ("mean", "max"))
@@ -103,7 +201,7 @@ def gain_of(path):
     return round(max(-24., min(24., -2 - float(peak[1]), -17 - float(mean[1]))), 1)
 
 
-def import_asset(path, name, key=None, licence="yours", earn=True, link=""):
+def import_asset(path, name, key=None, licence="yours", earn=True, link="", **more):
     CACHE.mkdir(parents=True, exist_ok=True)
     data = path.read_bytes() if isinstance(path, Path) else path
     ending = Path(name).suffix.lower() or ".mp4"
@@ -120,14 +218,18 @@ def import_asset(path, name, key=None, licence="yours", earn=True, link=""):
         raise ValueError(f"{name} is not a video, picture or sound that ffmpeg can read") from None
     still = ending in (".png", ".jpg", ".jpeg", ".webp")
     sound = ending in (".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac") or not info["w"]
-    a = {"id": ident, "name": Path(name).stem.replace("-", " "), "kind": "sound" if sound else "image" if still else "clip", "file": raw.name, "key": key, "license": licence, "earn": earn, "link": link, "crop": None, "gain": gain_of(raw) if info["audio"] else 0., **info}
+    a = {"id": ident, "name": (name[:-len(ending)] if Path(name).suffix else name).replace("-", " ")[:120], "kind": "sound" if sound else "image" if still else "clip", "file": raw.name, "key": key, "license": licence, "earn": earn, "link": link, "crop": None, "gain": gain_of(raw) if info["audio"] else 0., **more, **info}
     if key and a["kind"] == "clip":
         keyed = CACHE / f"{ident}.mov"
         run("ffmpeg", "-v", "error", "-y", "-t", "12", "-i", raw, "-an", "-vf", f"fps={FPS}," + key_formula(key), "-c:v", "qtrle", "-pix_fmt", "argb", keyed)
-        seen = run("ffmpeg", "-hide_banner", "-i", keyed, "-vf", "alphaextract,cropdetect=limit=90:round=2:reset=0:skip=0", "-f", "null", "-").stderr
-        boxes = re.findall(r"crop=(\d+):(\d+):(\d+):(\d+)", seen)
+        boxes, skip = shapes(keyed, info["w"], info["h"])
         if boxes:
-            a["crop"] = [int(x) for x in boxes[-1]]
+            a["skip"] = skip
+            x, y = min(b[2] for b in boxes), min(b[3] for b in boxes)
+            a["crop"] = [max(b[0] + b[2] for b in boxes) - x, max(b[1] + b[3] for b in boxes) - y, x, y]
+            x, y = max(x, 4), max(y, 4)
+            a["crop"] = [min(a["crop"][0] + a["crop"][2], info["w"] - 4) - x, min(a["crop"][1] + a["crop"][3], info["h"] - 4) - y, x, y]
+            a["body"] = [round(statistics.median(v)) for v in zip(*boxes[:30])]
     note.write_text(json.dumps(a))
     return a
 
@@ -196,11 +298,14 @@ def suggest(words, every=12.0):
 def clean(project, length):
     items = []
     for raw in project.get("items", []):
-        i = {"kind": str(raw["kind"]), "at": min(max(0., float(raw["at"])), length), "dur": min(60., max(.1, float(raw["dur"])))}
-        if i["kind"] in ("meme", "sound"):
+        grid = lambda t: round(t * FPS) / FPS
+        i = {"kind": str(raw["kind"]), "back": "rays" if raw.get("back") == "rays" else "blur", "at": min(max(0., grid(float(raw["at"]))), length), "dur": grid(min(60., max(.1, float(raw["dur"]))))}
+        if i["kind"] in ("meme", "sound", "photo"):
             i["asset"] = asset(raw["asset"])
             i["from"] = min(max(0., float(raw.get("from", 0))), max(0., i["asset"]["dur"] - .1))
             i["volume"] = min(2., max(0., float(raw.get("volume", 1))))
+        if i["kind"] == "photo":
+            i["x"] = float(raw.get("x", .5))
         if i["kind"] in ("meme", "text"):
             i.update(x=float(raw.get("x", .5)), y=float(raw.get("y", .5)), w=min(4., max(.02, float(raw.get("w", .6)))))
         if i["kind"] == "text":
@@ -208,8 +313,17 @@ def clean(project, length):
         if i["kind"] == "zoom":
             i["by"] = min(4., max(1., float(raw.get("by", 1.3))))
         i["cut"] = bool(raw.get("cut")) and i["kind"] == "meme"
-        items.append(i)
-    return sorted(items, key=lambda i: i["at"])
+        items.append({**i, "raw": float(raw["at"])})
+    for i in items:
+        held = [j["at"] for j in items if j["cut"] and j["raw"] < i["raw"] and i["at"] <= j["at"]]
+        if held and not i["cut"]:
+            i["at"] = max(held) + .001
+    for i in items:
+        if i["kind"] == "photo":
+            i["x"] = min(1., max(0., float(i.get("x", .5))))
+            i["dur"] = min([i["dur"], length - i["at"] + .001, *(j["at"] - i["at"] for j in items if j["cut"] and j["at"] > i["at"] + 1e-6)])
+            i["dur"] = next((j["at"] - i["at"] for j in items if j["cut"] and 0 < j["at"] - i["at"] - i["dur"] < .15), i["dur"])
+    return sorted((i for i in items if i["dur"] > .03), key=lambda i: (i["at"], {"photo": 0, "meme": 1}.get(i["kind"], 2)))
 
 
 def shift(items, t, after=False):
@@ -221,10 +335,17 @@ def pieces(items, length):
     marks = sorted({0., length} | {i["at"] for i in items if i["cut"]} | {i["at"] for i in zooms} | {min(length, i["at"] + i["dur"]) for i in zooms})
     out = []
     for a, b in zip(marks, marks[1:] + [None]):
-        out += [("hold", i["at"], i["dur"], 1.) for i in items if i["cut"] and i["at"] == a]
+        out += [("hold", i["at"], i["dur"], i.get("back", "blur")) for i in items if i["cut"] and i["at"] == a]
         if b is not None and b > a:
             out.append(("play", a, b - a, max([i["by"] for i in zooms if i["at"] <= (a + b) / 2 <= i["at"] + i["dur"]], default=1.)))
     return out
+
+
+def rays(size, path):
+    side = int((size[0] ** 2 + size[1] ** 2) ** .5) // 2 * 2 + 4
+    turn = "mod(floor((atan2(Y-H/2,X-W/2)+PI)/(PI/9)),2)"
+    run("ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=black:s={side}x{side}:d=1,format=gbrp,geq=r='91+164*{turn}':g='43+4*{turn}':b='255-129*{turn}'", "-frames:v", "1", path)
+    return path
 
 
 def stamp(t):
@@ -244,7 +365,7 @@ def lines_of(words, items):
             b = max(a + .05, min([max(x["b"], a + .25), *cuts[k:k + 1]]))
             out.append((shift(items, a, True), shift(items, a, True) + b - a, " ".join(y["w"] for y in now)))
             now = []
-    return out
+    return [(a, min(b, out[n + 1][0]) if n + 1 < len(out) else b, t) for n, (a, b, t) in enumerate(out)]
 
 
 def captions(words, items, size):
@@ -284,6 +405,10 @@ def export(video, project, out, words=()):
                 graph.append(f"[{i}:v]fps={FPS},{fit}{punch},tpad=stop_mode=clone:stop_duration=1,trim=duration={d:.4f},setpts=PTS-STARTPTS,format=yuv420p[v{k}]")
                 sound = f"[{i}:a]aresample=48000,aformat=channel_layouts=stereo:sample_fmts=fltp,apad" if info["audio"] else "anullsrc=r=48000:cl=stereo"
                 graph.append(f"{sound},atrim=duration={d:.4f},asetpts=PTS-STARTPTS[a{k}]")
+            elif zoom == "rays":
+                i = add("-loop", "1", "-framerate", FPS, "-t", f"{d:.4f}", "-i", rays((W, H), Path(t) / "rays.png"))
+                graph.append(f"[{i}:v]rotate=a=0.7*t:ow={W}:oh={H},setsar=1,trim=duration={d:.4f},setpts=PTS-STARTPTS,scale=out_color_matrix=bt709,format=yuv420p[v{k}]")
+                graph.append(f"anullsrc=r=48000:cl=stereo,atrim=duration={d:.4f}[a{k}]")
             else:
                 i = add("-ss", f"{min(max(0, a - .05), max(0, length - .2)):.4f}", "-t", "0.2", "-i", video)
                 graph.append(f"[{i}:v]fps={FPS},{fit},format=yuv420p,trim=end_frame=1,loop=-1:1,gblur=sigma={W // 45},lutyuv=y=16+(val-16)*0.8:u=128+(val-128)*0.56:v=128+(val-128)*0.56,trim=duration={d:.4f},setpts=PTS-STARTPTS[v{k}]")
@@ -298,8 +423,14 @@ def export(video, project, out, words=()):
             if i["cut"]:
                 start += waited.get(i["at"], 0)
                 waited[i["at"]] = waited.get(i["at"], 0) + i["dur"]
+            start = round(start * FPS) / FPS
             end, source, box = start + i["dur"], None, ""
-            if i["kind"] == "text":
+            if i["kind"] == "photo":
+                s = add("-loop", "1", "-framerate", FPS, "-t", f"{i['dur']:.4f}", "-i", CACHE / i["asset"]["file"])
+                graph.append(f"[{s}:v]scale={W * 2}:{H * 2}:force_original_aspect_ratio=increase,crop={W * 2}:{H * 2}:(iw-ow)*{i['x']}:(ih-oh)/2,setsar=1,trim=end_frame=1,zoompan=z='1.02+0.13*on/{max(1, i['dur'] * FPS):.2f}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d={max(1, round(i['dur'] * FPS))}:s={W}x{H}:fps={FPS},colorchannelmixer=rr=0.85:gg=0.85:bb=0.85,setpts=PTS-STARTPTS+{max(0, start - .002):.4f}/TB[o{k}]")
+                graph.append(f"[{last}][o{k}]overlay=eof_action=pass:enable='between(t,{start - .001:.4f},{end - .001:.4f})'[b{k}]")
+                last = f"b{k}"
+            elif i["kind"] == "text":
                 m = re.fullmatch(r"data:image/png;base64,([A-Za-z0-9+/=]+)", i["picture"])
                 if not m:
                     continue
@@ -314,7 +445,7 @@ def export(video, project, out, words=()):
                 repeat = ("-loop", "1", "-framerate", FPS) if a["kind"] == "image" else ("-stream_loop", "-1", "-ss", f"{i['from']:.4f}")
                 source = add(*repeat, "-t", f"{i['dur']:.4f}", "-i", path)
             if source is not None:
-                graph.append(f"[{source}:v]fps={FPS},format=rgba,{box}scale={max(2, round(i['w'] * W))}:-2,setpts=PTS-STARTPTS+{start:.4f}/TB[o{k}]")
+                graph.append(f"[{source}:v]fps={FPS},format=rgba,{box}scale=w='max(2,2*trunc({i['w'] * W / 2:.2f}*{POP}))':h=-2:eval=frame,setpts=PTS-STARTPTS+{max(0, start - .002):.4f}/TB[o{k}]")
                 graph.append(f"[{last}][o{k}]overlay=x={i['x'] * W:.1f}-w/2:y={i['y'] * H:.1f}-h/2:eof_action=pass:enable='between(t,{start - .001:.4f},{end - .001:.4f})'[b{k}]")
                 last = f"b{k}"
             if i["kind"] in ("meme", "sound") and i["asset"]["audio"] and i["volume"] > 0:
@@ -326,7 +457,13 @@ def export(video, project, out, words=()):
         if music.get("asset") and asset(music["asset"])["audio"]:
             m = add("-stream_loop", "-1", "-t", f"{total:.4f}", "-i", CACHE / asset(music["asset"])["file"])
             graph.append("[mixed]asplit[front][guide]")
-            graph.append(f"[{m}:a]aresample=48000,aformat=channel_layouts=stereo:sample_fmts=fltp,volume={min(1., max(0., float(music.get('volume', .25))))}[tune]")
+            holds, passed = [], 0.
+            for kind, _, d, _ in pieces(items, length):
+                if kind == "hold":
+                    holds.append(f"between(t,{max(0, passed - .1):.3f},{passed + d:.3f})")
+                passed += d
+            quiet = "+".join(holds) or "0"
+            graph.append(f"[{m}:a]aresample=48000,aformat=channel_layouts=stereo:sample_fmts=fltp,volume={min(1., max(0., float(music.get('volume', .25))))},volume='if({quiet},0,1)':eval=frame[tune]")
             graph.append("[tune][guide]sidechaincompress=threshold=0.03:ratio=8:attack=15:release=300[low]")
             graph.append("[front][low]amix=inputs=2:normalize=0:duration=first[full]")
             voice = "full"
@@ -346,11 +483,98 @@ def export(video, project, out, words=()):
     used = {i["asset"]["id"]: i["asset"] for i in items if "asset" in i}
     if music.get("asset"):
         used[music["asset"]] = asset(music["asset"])
-    rows = [f"{'ok  ' if a['earn'] else 'RISK'}  {a['name']}  |  {a['license']}  |  {a['link'] or 'your own file'}" for a in used.values()]
+    rows = [f"{'ok  ' if a['earn'] else 'RISK'}  {a['name']}  |  {a['license']}{', by ' + a['by'] if a.get('by') else ''}  |  {a.get('page') or a['link'] or 'your own file'}" for a in used.values()]
     out.with_suffix(".rights.txt").write_text("\n".join(["Memes and sounds in this video", "", *rows, "",
-        "ok: the library names a licence that allows paid use, or it is a file you added yourself. Check the source before you earn from the video.",
+        "ok: the library names a licence that allows paid use, or it is a file you added yourself. Check the source before you earn from the video. Name the author of every CC BY picture in the post.",
         "RISK: no licence is known. A platform may claim, mute or refuse to pay for the video."]) + "\n")
     return {"dur": round(probe(out)["dur"], 2), "risky": [a["name"] for a in used.values() if not a["earn"]], "folder": str(out.parent)}
+
+
+def famous(earn):
+    seen = {}
+    for q in FAMOUS:
+        for c in search_clips(q):
+            if c["dur"] < 30 and (c["earn"] or not earn):
+                seen.setdefault(c["name"], c)
+    return seen
+
+
+def fetch(c):
+    for note in CACHE.glob("*.json"):
+        a = json.loads(note.read_text())
+        if a.get("link") == c["url"] and a.get("key") == c.get("key"):
+            return a
+    more = {k: str(c[k])[:300] for k in ("by", "page") if c.get(k)}
+    if c.get("photo"):
+        more["photo"] = True
+    ending = Path(urllib.parse.urlparse(c["url"]).path).suffix
+    return import_asset(get(c["url"]), (str(c["name"]) if c.get("name") else Path(urllib.parse.urlparse(c["url"]).path).stem) + ending, c.get("key"), c["license"], c["earn"], c["url"], **more)
+
+
+def funny(beats, words, length, clips, size, bare=False):
+    W, H = size
+    items, assets, missed, used = [], {}, 0, set()
+    tones = {"yellow": "#ffd21f", "white": "#fff7e0", "red": "#ff3b3b"}
+    ready, extra = jokes.timed(beats, words, length), 5
+    try:
+        leads = lead_photos([b.get("search", "") for b in ready if b["show"] == "photo"])
+    except (OSError, ValueError):
+        leads = {}
+    for n, b in enumerate(ready):
+        say, a = str(b.get("say") or "").strip()[:60], None
+        try:
+            if b["show"] == "photo":
+                c = leads.get(title(b.get("search", "")))
+                if (not c or c["url"] in used or c["touchy"]) and extra:
+                    extra -= 1
+                    c = next((c for c in search_photos(b.get("search", "")) if c["url"] not in used and not c["touchy"]), None)
+                if c and not c["touchy"]:
+                    used.add(c["url"])
+                    a = fetch(c)
+                    items.append({"kind": "photo", "asset": a["id"], "at": b["at"], "dur": b["dur"]})
+            elif b["show"] == "meme":
+                near = difflib.get_close_matches(str(b.get("search", "")), list(clips), 1, .5)
+                if near:
+                    a = fetch(clips[near[0]])
+                    cw, ch, cx, cy = a.get("crop") or (a["w"], a["h"], 0, 0)
+                    bw, bh, bx, by = a.get("body") or (cw, ch, cx, cy)
+                    k = min(.5 * H / bh, .85 * W / bw, 1.7 * W / cw)
+                    x, y = .5 - (bx + bw / 2 - cx - cw / 2) * k / W, (.6 if say else .5) - (by + bh / 2 - cy - ch / 2) * k / H
+                    items.append({"kind": "meme", "asset": a["id"], "at": b["at"], "dur": min(b["dur"], max(1, a["dur"] - a.get("skip", 0))), "cut": True, "back": b.get("back"), "from": a.get("skip", 0), "volume": 1, "x": round(x, 3), "y": round(y, 3), "w": round(cw * k / W, 3)})
+        except (OSError, ValueError):
+            a = None
+        if a:
+            assets[a["id"]] = a
+        elif b["show"] in ("photo", "meme"):
+            missed += 1
+            if b["show"] == "meme":
+                continue
+        if b["show"] == "zoom":
+            items.append({"kind": "zoom", "at": b["at"], "dur": b["dur"], "by": 1.3})
+        if say:
+            items.append({"kind": "text", "text": say.upper(), "at": b["at"], "dur": items[-1]["dur"] if b["show"] == "meme" else b["dur"], "x": .5, "y": .17 if H > W else .2, "w": min(.9, .13 * len(say) + .2) if H > W else min(.8, .05 * len(say) + .15), "colour": tones.get(b.get("tone"), tones["yellow"]), "tilt": -3 if n % 2 else 2})
+        if b.get("sound") in jokes.SOUNDS and b["show"] != "meme":
+            s = import_asset(HERE / "sounds" / f"{b['sound']}.mp3", f"{b['sound']}.mp3", None, "CC0", True)
+            assets[s["id"]] = s
+            items.append({"kind": "sound", "asset": s["id"], "at": b["at"], "dur": s["dur"], "volume": .55})
+    if bare:
+        shots = [i for i in items if i["kind"] in ("photo", "meme")]
+        for i, follows in zip(shots, shots[1:] + [None]):
+            if i["kind"] == "photo":
+                i["dur"] = round(max(i["dur"], (follows["at"] if follows else length) - i["at"]), 3)
+        last = None
+        for i, follows in list(zip(shots, shots[1:] + [None])):
+            if i["kind"] == "meme" and last and (follows["at"] if follows else length) - i["at"] > .1:
+                end = follows["at"] if follows else length
+                items.append({"kind": "photo", "asset": last["asset"], "at": i["at"] + .001, "dur": round(end - i["at"], 3)})
+            last = i if i["kind"] == "photo" else last
+        covered = lambda t: any(i["kind"] == "photo" and i["at"] <= t + .01 < i["at"] + i["dur"] for i in items)
+        for i in items:
+            if i["kind"] == "text" and not covered(i["at"]) and not any(j["kind"] == "meme" and j["at"] == i["at"] for j in items):
+                i.update(y=.44, w=min(.92, i["w"] * 1.25))
+    tune = import_asset(HERE / "sounds/heist.mp3", "heist.mp3", None, "CC0", True)
+    assets[tune["id"]] = tune
+    return {"items": items, "assets": assets, "music": {"asset": tune["id"], "volume": .25}, "missed": missed + len(beats) - len(ready)}
 
 
 class Studio:
@@ -383,10 +607,15 @@ class Studio:
 
     def open(self, path, name):
         ending = Path(name).suffix.lower()
-        if ending not in (".mp4", ".mov", ".m4v", ".webm", ".mkv"):
-            raise ValueError("Open an mp4, mov, webm or mkv video")
+        voice = ending in (".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg")
+        if not voice and ending not in (".mp4", ".mov", ".m4v", ".webm", ".mkv"):
+            raise ValueError("Open a video (mp4, mov, webm, mkv) or a voice recording (mp3, wav, m4a)")
+        ending = ".mp4" if voice else ending
         new = self.folder / f".new{ending}"
-        shutil.copyfile(path, new)
+        if voice:
+            run("ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"gradients=s=1080x1920:r={FPS}:c0=0x15121f:c1=0x2c2147:x0=0:y0=0:x1=1080:y1=1920:speed=0.00001", "-i", path, "-af", "areverse,silenceremove=start_periods=1:start_threshold=-45dB,areverse,apad=pad_dur=0.4", "-map", "0:v", "-map", "1:a:0", "-shortest", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", new)
+        else:
+            shutil.copyfile(path, new)
         try:
             seen = probe(new)["w"]
         except ValueError:
@@ -394,9 +623,11 @@ class Studio:
         if not seen:
             new.unlink()
             raise ValueError(f"{name} has no picture that ffmpeg can read")
-        for old in [*self.folder.glob("video.*"), self.folder / "words.json", self.folder / "project.json"]:
+        for old in [*self.folder.glob("video.*"), self.folder / "voice", self.folder / "words.json", self.folder / "project.json"]:
             old.unlink(missing_ok=True)
         new.replace(self.folder / f"video{ending}")
+        if voice:
+            (self.folder / "voice").touch()
 
 
 def handler(studio):
@@ -472,6 +703,10 @@ def handler(studio):
                     self.reply(search_clips(q.get("q") or "meme"))
                 elif u.path == "/sounds":
                     self.reply(search_sounds(q.get("q", "")))
+                elif u.path == "/photos":
+                    self.reply(search_photos(q.get("q") or "raccoon"))
+                elif u.path == "/font":
+                    self.file(HERE / "fonts/Anton-Regular.ttf")
                 elif u.path == "/mine":
                     self.reply([json.loads(p.read_text()) for p in sorted(CACHE.glob("*.json"), key=lambda p: -p.stat().st_mtime)])
                 elif u.path.startswith("/asset/"):
@@ -510,10 +745,23 @@ def handler(studio):
                     self.reply({"words": words, "ideas": suggest(words)})
                 elif path == "/fetch":
                     link = str(d["url"])
-                    if not link.startswith((CLIPS + "/gs/", SOUNDS + "/media/sounds/")):
-                        raise ValueError("memecut only downloads from its two libraries")
+                    if not link.startswith((CLIPS + "/gs/", SOUNDS + "/media/sounds/", *PICTURES)):
+                        raise ValueError("memecut only downloads from its libraries")
                     key = d.get("key") if re.fullmatch(r"0x[0-9a-fA-F]{6}", str(d.get("key"))) else None
-                    self.reply(import_asset(get(link), Path(urllib.parse.urlparse(link).path).name, key, str(d.get("license", "unknown")), d.get("license") in FREE, link))
+                    licence = str(d.get("license", "unknown"))
+                    self.reply(fetch({**d, "url": link, "key": key, "license": licence, "earn": licence in FREE or link.startswith(PICTURES)}))
+                elif path in ("/task", "/funny"):
+                    words = studio.read("words.json", [])
+                    if not words:
+                        raise ValueError("Let memecut listen to the video first")
+                    clips = famous(bool(d.get("earn")))
+                    task = jokes.prompt(words, clips)
+                    if path == "/task":
+                        return self.reply({"task": task})
+                    info = probe(studio.video())
+                    beats = jokes.read(d.get("answer") or jokes.ask(task))
+                    studio.write("jokes.json", {"beats": beats})
+                    self.reply(funny(beats, words, info["dur"], clips, SIZES.get(d.get("size"), (info["w"], info["h"])), (studio.folder / "voice").exists()))
                 elif path in ("/listen", "/export"):
                     if not studio.video():
                         raise ValueError("Open a video first")

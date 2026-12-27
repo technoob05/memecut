@@ -62,6 +62,26 @@ class Time(unittest.TestCase):
         self.assertEqual(ideas[1]["query"], "laugh")
 
 
+class Jokes(unittest.TestCase):
+    words = [{"w": w, "a": n * .4, "b": n * .4 + .38} for n, w in enumerate("Mới 11 ngày, dự án này đã gần 44 nghìn sao. Vậy mà đi thi, cứ 10 việc nó làm xong chừng 2.".split())]
+
+    def test_quotes_are_found_even_with_small_mistakes(self):
+        self.assertEqual(m.jokes.find("gần 44 nghìn", self.words), (7, 9))
+        self.assertEqual(m.jokes.find("vay ma di thi", self.words)[0], 11)
+        self.assertIsNone(m.jokes.find("con mèo màu xanh", self.words))
+
+    def test_meme_waits_for_the_end_of_the_line(self):
+        beats = m.jokes.timed([{"quote": "Mới 11 ngày", "show": "photo"}, {"quote": "44 nghìn", "show": "meme"}, {"quote": "xong chừng 2", "show": "words"}], self.words, 10)
+        self.assertEqual(beats[0]["at"], 0)
+        self.assertAlmostEqual(beats[1]["at"], self.words[10]["b"], delta=.06)
+        self.assertLessEqual(beats[0]["at"] + beats[0]["dur"], beats[1]["at"] + 1e-6)
+
+    def test_answers(self):
+        self.assertEqual(len(m.jokes.read('Sure! ```json\n{"beats":[{"quote":"a","show":"zoom"},{"show":"rm"}]}\n```')), 1)
+        with self.assertRaises(ValueError):
+            m.jokes.read("no")
+
+
 class Film(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -102,6 +122,41 @@ class Film(unittest.TestCase):
             grey = sum(a * b for a, b in zip(play, (.21, .72, .07))) * .8
             self.assertTrue(near(hold, [grey + (c * .8 - grey) * .7 for c in play], 8), (name, hold))
             self.assertTrue(near(pixel(out, 1.5, 360, 640), (200, 60, 160), 8), name)
+
+    def test_photo_rays_and_quiet_music(self):
+        blue = m.import_asset(make("blue.jpg", "-f", "lavfi", "-i", "color=blue:s=1200x900", "-frames:v", "1"), "blue.jpg", photo=True, by="Ann")
+        items = [{"kind": "photo", "asset": blue["id"], "at": 1, "dur": 3}, {"kind": "meme", "asset": self.meme["id"], "at": 2, "dur": 2, "cut": True, "back": "rays", "x": .5, "y": .5, "w": .4, "volume": 0}]
+        out = BOX / "e.mp4"
+        m.export(self.silent, {"items": items, "music": {"asset": self.song["id"], "volume": 1}}, out)
+        seen = pixel(out, 1.5, 320, 180)
+        self.assertGreater(seen[2], 150)
+        self.assertLess(seen[0], 60)
+        a, b = pixel(out, 3, 600, 30), pixel(out, 3.35, 600, 30)
+        self.assertTrue(all(near(c, (255, 47, 126), 45) or near(c, (91, 43, 255), 45) for c in (a, b)), (a, b))
+        self.assertTrue(near(pixel(out, 4.5, 320, 180), (254, 0, 0)))
+        loud = lambda t: float(m.re.search(r"mean_volume: (-?[\d.]+)", m.run("ffmpeg", "-hide_banner", "-ss", t, "-t", "0.6", "-i", out, "-vn", "-af", "volumedetect", "-f", "null", "-").stderr)[1])
+        self.assertGreater(loud(.5), loud(3) + 25)
+        self.assertIn("by Ann", out.with_suffix(".rights.txt").read_text())
+
+    def test_voice_recording(self):
+        s = m.Studio(BOX / "voice")
+        s.open(BOX / "song.mp3", "song.mp3")
+        self.assertEqual(m.probe(s.video())["h"], 1920)
+
+    def test_black_first_frames_are_skipped(self):
+        clip = make("late.mp4", "-f", "lavfi", "-i", "color=0x00FF00:s=200x200:r=30:d=2", "-vf", "drawbox=50:50:100:100:white:fill,drawbox=0:0:200:200:black:fill:enable='lt(t,0.1)'", "-pix_fmt", "yuv420p")
+        a = m.import_asset(clip, "late.mp4", "0x00FF00")
+        self.assertGreaterEqual(a["skip"], .1)
+        self.assertLess(a["crop"][0], 120)
+
+    def test_no_empty_frame_between_photo_and_meme(self):
+        blue = m.import_asset(make("blue2.jpg", "-f", "lavfi", "-i", "color=blue:s=1000x900", "-frames:v", "1"), "blue2.jpg", photo=True)
+        out = BOX / "f.mp4"
+        items = [{"kind": "photo", "asset": blue["id"], "at": 0, "dur": 1.2}, {"kind": "meme", "asset": self.meme["id"], "at": 1.217, "dur": 1.03, "cut": True, "back": "rays", "x": .5, "y": .5, "w": .2, "volume": 0}, {"kind": "photo", "asset": blue["id"], "at": 1.218, "dur": 1.8}]
+        m.export(self.silent, {"items": items}, out)
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(out), "-vf", "crop=4:4:20:20,scale=1:1,format=rgb24", "-f", "rawvideo", "-"], capture_output=True).stdout
+        red = [n // 3 for n in range(0, len(raw) - 9, 3) if near(raw[n:n + 3], (254, 0, 0), 30)]
+        self.assertEqual(red, [])
 
     def test_very_short_and_silent_sounds(self):
         short = m.import_asset(make("short.wav", "-f", "lavfi", "-i", "sine=500:d=0.15"), "short.wav")

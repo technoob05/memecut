@@ -6,6 +6,8 @@ Put moving memes into a video: the video freezes after your line, the meme plays
 
 It runs in your browser, on your own computer. Your video is never uploaded.
 
+**Write the jokes** does the whole edit: open a talk, or only a voice recording, press one button, and an AI reads your words and plans real photos, big words, memes and sounds for each line. You get a normal timeline and change what you do not like.
+
 ```bash
 python3 memecut.py talk.mp4
 ```
@@ -29,6 +31,12 @@ Needs Python 3.9 or newer and [ffmpeg](https://ffmpeg.org) with libass. No Pytho
 
 `python3 memecut.py --project FOLDER --export` renders without opening the editor. A project is a folder with your video and a plain `project.json`, so a script or a coding agent can write it.
 
+## Write the jokes
+
+It uses your own [Claude Code](https://claude.com/claude-code) or Codex from the command line. Only the words of the video are sent. With any other AI: "Copy the task", then paste the answer back. `jokes.py` holds the rules the AI gets, so that is the file to change for your own sense of humour.
+
+Photos come from Wikipedia and Wikimedia Commons with author and licence in the list next to your video. Look at every photo and meme before you post: the AI chooses by name and has not seen them.
+
 ## Listening
 
 ```bash
@@ -44,7 +52,7 @@ A meme that everybody uses is not free to use. Famous clips and most meme sounds
 
 ## Where files come from
 
-Clips: [greenscreen.soupup.ai](https://greenscreen.soupup.ai). Sounds: [myinstants.com](https://www.myinstants.com). Neither site is part of this project, and if one changes its pages, search stops until memecut is updated. No clip or sound is stored in this repository.
+Photos: [Wikimedia Commons](https://commons.wikimedia.org). Clips: [greenscreen.soupup.ai](https://greenscreen.soupup.ai). Sounds: [myinstants.com](https://www.myinstants.com). None of these sites is part of this project, and if one changes its pages, search stops until memecut is updated. The eight sound effects in `sounds/` are CC0, the font Anton is under the OFL.
 
 ## Tests
 

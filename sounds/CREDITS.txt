@@ -1,0 +1,4 @@
+All CC0 1.0.
+slam: https://opengameart.org/content/100-cc0-sfx
+scratch, pop, ding, whoosh, boom, riser, crowd: https://github.com/jaspher19/open-clip-editor/blob/master/assets/sfx/LICENSE.txt
+heist: made for memecut with code, no outside recording in it
