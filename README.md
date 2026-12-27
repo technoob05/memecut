@@ -1,0 +1,55 @@
+# memecut
+
+Put moving memes into a video: the video freezes after your line, the meme plays with its own sound, then you go on.
+
+![The editor with a licensed clip placed after a line](docs/screen.png)
+
+It runs in your browser, on your own computer. Your video is never uploaded.
+
+```bash
+python3 memecut.py talk.mp4
+```
+
+Needs Python 3.9 or newer and [ffmpeg](https://ffmpeg.org) with libass. No Python packages.
+
+## What it does
+
+- Searches a library of green screen memes and a library of meme sounds, and adds your own files. The green or blue background is removed for you, also from your own clips.
+- Listens to your video with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (optional), finds lines with a feeling and offers a meme for each. One button places them all.
+- Freeze or overlay, big words, punch-in zoom, captions you can correct, background music that gets quieter under speech.
+- Drag on the picture and on the timeline, undo, keyboard, 9:16, 16:9 and 1:1, English and Vietnamese.
+- Exports an mp4 at a steady loudness, with a list of every meme used and its licence.
+
+| Key | Does |
+|---|---|
+| Space | play or pause |
+| Left, Right | small step |
+| Delete | remove the chosen piece |
+| Cmd or Ctrl + Z | undo |
+
+`python3 memecut.py --project FOLDER --export` renders without opening the editor. A project is a folder with your video and a plain `project.json`, so a script or a coding agent can write it.
+
+## Listening
+
+```bash
+brew install whisper-cpp
+export MEMECUT_WHISPER=/path/to/ggml-large-v3-turbo.bin
+```
+
+The suggestions come from a short list of words in English and Vietnamese. They find obvious lines and miss irony, so look at each one.
+
+## Before you earn money from a video
+
+A meme that everybody uses is not free to use. Famous clips and most meme sounds belong to somebody, and a platform may claim, mute or refuse to pay for the video. memecut shows what its library says about each clip and has a filter for the licensed ones. That label comes from the library: check the source yourself.
+
+## Where files come from
+
+Clips: [greenscreen.soupup.ai](https://greenscreen.soupup.ai). Sounds: [myinstants.com](https://www.myinstants.com). Neither site is part of this project, and if one changes its pages, search stops until memecut is updated. No clip or sound is stored in this repository.
+
+## Tests
+
+```bash
+python3 test_memecut.py
+```
+
+MIT licence for the code.
