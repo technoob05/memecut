@@ -401,6 +401,11 @@ def captions(words, items, size):
 
 def export(video, project, out, words=()):
     video, out = Path(video).resolve(), Path(out).resolve()
+    add_captions = project.get("captions") and words
+    if add_captions:
+        filters = run("ffmpeg", "-hide_banner", "-filters").stdout
+        if not any(line.split()[1:2] == ["ass"] for line in filters.splitlines()):
+            raise ValueError("Caption export needs FFmpeg with libass. Put that build of ffmpeg first on PATH.")
     info = probe(video)
     length = info["dur"]
     W, H = SIZES.get(project.get("size"), (info["w"] // 2 * 2, info["h"] // 2 * 2))
@@ -487,7 +492,7 @@ def export(video, project, out, words=()):
             graph.append("[tune][guide]sidechaincompress=threshold=0.03:ratio=8:attack=15:release=300[low]")
             graph.append("[front][low]amix=inputs=2:normalize=0:duration=first[full]")
             voice = "full"
-        if project.get("captions") and words:
+        if add_captions:
             (Path(t) / "c.ass").write_text(captions(words, items, (W, H)))
             graph.append(f"[{last}]ass=c.ass[capped]")
             last = "capped"

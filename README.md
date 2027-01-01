@@ -14,6 +14,9 @@ python3 memecut.py talk.mp4
 
 Needs Python 3.9 or newer and [ffmpeg](https://ffmpeg.org) with libass. No Python packages.
 
+Run `ffmpeg -hide_banner -h filter=ass` to check whether your build supports captions.
+If it reports `Unknown filter`, put a build with libass first on `PATH`.
+
 ## What it does
 
 - Brings 12 clips of its own host, Tin Khoai the potato, free to use in paid videos.

@@ -1,5 +1,6 @@
 # memecut: trạng thái
 
+- 01/01/2027: Minh chốt công khai mã nguồn, bộ Tin Khoai và hiệu ứng có ghi nguồn trên [GitHub](https://github.com/technoob05/memecut). Video thử có quyền sử dụng chưa xác định được giữ cục bộ.
 - 27/12/2026: bản đầu chạy được trên Mac, 19 bài test qua, thử bằng Chrome thật cả tiếng Anh và tiếng Việt. CHƯA công khai, chưa có remote.
 - Mở: `python3 ~/PhD_Farming/active/memecut/memecut.py`. Phim thử: `demo.mp4` (không nằm trong git, có meme không giấy phép).
 - Chờ Minh: dùng thử với một phim thật, rồi quyết có công khai không.
