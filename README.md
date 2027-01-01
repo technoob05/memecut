@@ -65,3 +65,13 @@ python3 test_memecut.py
 ```
 
 MIT licence for the code.
+
+### Optional local cue sheet (CLI)
+
+For planned motion graphics, create a JSON file with the actual source duration in seconds and timestamp-ordered markers. For example, on a 33-second source:
+
+```json
+{"duration": 33, "markers": [{"at": 0, "label": "hook"}, {"at": 3.5, "label": "reveal", "transition": "cut"}, {"at": 32, "label": "outro"}]}
+```
+
+Import it with `python3 memecut.py --project FOLDER --import-cues cues.json` (an existing source video is required, or supply a local video as the positional argument). This saves the validated cue sheet in `project.json` without rendering, changing items, or making network requests. The optional `transition` is only a text note. Cues are source-timeline seconds in `[0, duration)`, with strictly increasing timestamps and distinct 30-fps source-relative render-frame positions. They are not automatically aligned to audio, shifted to output time, or applied as cuts. A different source duration requires editing/reimporting the sheet. The same optional metadata appears in the local export receipt. To remove cues, remove the `cues` field from the project JSON while the editor is closed. Timeline display and drag/delete UI remain future work (issue #1).
