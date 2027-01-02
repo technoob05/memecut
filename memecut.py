@@ -7,6 +7,7 @@ import html
 import http.server
 import json
 import mimetypes
+import math
 import os
 import re
 import shutil
@@ -315,6 +316,39 @@ def suggest(words, every=12.0):
     return picks
 
 
+def validate_cues(sheet, length):
+    """Validate source-timeline seconds; no clamping or automatic cuts."""
+    def number(v):
+        try:
+            return type(v) in (int, float) and math.isfinite(v)
+        except OverflowError:
+            return False
+
+    if not isinstance(sheet, dict) or set(sheet) != {"duration", "markers"}:
+        raise ValueError("cue sheet needs duration and markers")
+    if not number(length) or length <= 0 or not number(sheet["duration"]) or abs(sheet["duration"] - length) > 1e-6:
+        raise ValueError("cue sheet duration must match the source video; revalidate cues")
+    if not isinstance(sheet["markers"], list):
+        raise ValueError("cue markers must be a list")
+    previous_frame = -1
+    previous_at = -1
+    for n, cue in enumerate(sheet["markers"], 1):
+        if not isinstance(cue, dict) or not {"at", "label"} <= cue.keys() or not cue.keys() <= {"at", "label", "transition"}:
+            raise ValueError(f"cue {n}: needs at and label; transition is optional")
+        at = cue["at"]
+        if not number(at) or not 0 <= at < length:
+            raise ValueError(f"cue {n}: at must be finite seconds within the source video")
+        frame = math.floor(at * FPS)
+        if at <= previous_at or frame <= previous_frame:
+            raise ValueError(f"cue {n}: timestamps and render-frame positions must be strictly increasing")
+        previous_at, previous_frame = at, frame
+        if not isinstance(cue["label"], str) or not cue["label"].strip():
+            raise ValueError(f"cue {n}: label must be nonempty text")
+        if "transition" in cue and not isinstance(cue["transition"], str):
+            raise ValueError(f"cue {n}: transition must be text")
+    return sheet
+
+
 def clean(project, length):
     items = []
     for raw in project.get("items", []):
@@ -408,6 +442,7 @@ def export(video, project, out, words=()):
             raise ValueError("Caption export needs FFmpeg with libass. Put that build of ffmpeg first on PATH.")
     info = probe(video)
     length = info["dur"]
+    cues = validate_cues(project["cues"], length) if "cues" in project else None
     W, H = SIZES.get(project.get("size"), (info["w"] // 2 * 2, info["h"] // 2 * 2))
     items = clean(project, length)
     total = shift(items, length, True)
@@ -512,7 +547,7 @@ def export(video, project, out, words=()):
     out.with_suffix(".rights.txt").write_text("\n".join(["Memes and sounds in this video", "", *rows, "",
         "ok: the library names a licence that allows paid use, or it is a file you added yourself. Check the source before you earn from the video. Name the author of every CC BY picture in the post.",
         "RISK: no licence is known. A platform may claim, mute or refuse to pay for the video."]) + "\n")
-    return {"dur": round(probe(out)["dur"], 2), "risky": [a["name"] for a in used.values() if not a["earn"]], "folder": str(out.parent)}
+    return {"dur": round(probe(out)["dur"], 2), "risky": [a["name"] for a in used.values() if not a["earn"]], "folder": str(out.parent), **({"cues": cues} if cues is not None else {})}
 
 
 def famous(earn):
@@ -621,15 +656,28 @@ class Studio:
         new.write_text(json.dumps(data, ensure_ascii=False, indent=1))
         new.replace(self.folder / name)
 
+    def save_project(self, project):
+        if "cues" in project:
+            v = self.video()
+            if not v:
+                raise ValueError("Open a video before saving cue markers")
+            validate_cues(project["cues"], probe(v)["dur"])
+        self.write("project.json", project)
+
     def state(self):
         v, p, words = self.video(), self.read("project.json", {"items": []}), self.read("words.json", None)
+        info = probe(v) if v else None
+        if "cues" in p:
+            if info is None:
+                raise ValueError("Open a video before using cue markers")
+            validate_cues(p["cues"], info["dur"])
         assets = {}
         for i in {i.get("asset") for i in p["items"]} | {(p.get("music") or {}).get("asset")}:
             try:
                 assets[i] = asset(i)
             except ValueError:
                 pass
-        return {"video": {"url": f"/video?{v.stat().st_mtime_ns}", **probe(v)} if v else None, "project": p, "words": words, "ideas": suggest(words or []), "assets": assets, "folder": str(self.folder)}
+        return {"video": {"url": f"/video?{v.stat().st_mtime_ns}", **info} if v else None, "project": p, "words": words, "ideas": suggest(words or []), "assets": assets, "folder": str(self.folder)}
 
     def open(self, path, name):
         ending = Path(name).suffix.lower()
@@ -767,7 +815,8 @@ def handler(studio):
                         return self.reply(studio.state())
                 d = json.loads(self.rfile.read(length) or "{}")
                 if path == "/save":
-                    studio.write("project.json", d)
+                    with studio.lock:
+                        studio.save_project(d)
                     self.reply({})
                 elif path == "/words":
                     words = sorted(({"w": str(x["w"])[:80], "a": float(x["a"]), "b": float(x["b"])} for x in d), key=lambda x: x["a"])
@@ -825,6 +874,7 @@ def main():
     p.add_argument("--project", type=Path, help="folder for this edit (default: ~/memecut/NAME)")
     p.add_argument("--port", type=int, default=8770)
     p.add_argument("--export", action="store_true", help="render the project without opening the editor")
+    p.add_argument("--import-cues", type=Path, help="validate a local cue JSON file and save it into project.json; no render")
     p.add_argument("--quiet", action="store_true", help="do not open the browser")
     a = p.parse_args()
     for tool in ("ffmpeg", "ffprobe"):
@@ -834,6 +884,13 @@ def main():
     try:
         if a.video and not studio.video():
             studio.open(a.video, a.video.name)
+        if a.import_cues:
+            project = studio.read("project.json", {"items": []})
+            project["cues"] = json.loads(a.import_cues.read_text(encoding="utf-8"))
+            studio.save_project(project)
+            if not a.export:
+                print(json.dumps({"cues": project["cues"], "folder": str(studio.folder)}, ensure_ascii=False))
+                return
         if a.export:
             print(json.dumps(export(studio.video(), studio.read("project.json", {}), studio.folder / "memecut.mp4", studio.read("words.json", [])), ensure_ascii=False))
             return
